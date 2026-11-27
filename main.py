@@ -1,10 +1,11 @@
 import discord
+from discord import app_commands
 from discord.ext import commands
 import logging
 from dotenv import load_dotenv
 import os
 from steam_checker import PriceChecker
-from find_game import FindGame
+from find_game import FindGame, load_games, search
 
 file_path = "new_file.csv"
 load_dotenv()
@@ -12,30 +13,55 @@ token = os.getenv('DISCORD_TOKEN')
 
 handler = logging.FileHandler(filename='discord.log', encoding='utf-8', mode='w')
 intents = discord.Intents.default()
-intents.message_content = True
-intents.members = True
 
-bot = commands.Bot(command_prefix='/', intents = intents)
+
+bot = commands.Bot(command_prefix='!', intents = intents)
+
+@bot.event
+async def setup_hook():
+    load_games(file_path)
+    await bot.tree.sync()
 
 @bot.event
 async def on_ready():
     print(f"We are ready to go, in {bot.user.name}")
 
+@bot.tree.command(name = "price", description="Check a game's steam price")
+@app_commands.describe(game="Name of the game")
+async def price(interaction: discord.Interaction, game: str):
 
+    await interaction.response.defer()
+    finder = FindGame(game.lower())
+    appid = finder.retrieve_data(file_path)
 
-@bot.command()
-async def price(ctx, *, msg):
+    if appid is None:
+        await interaction.followup.send("Game not Found")
+        return
 
-    game = FindGame(msg.lower())
-    appid = game.retrieve_data(file_path)
+    checker = PriceChecker(appid)
+    game_name, original_price, discounted_price, discount, thumbnail = checker.getPrice()
 
-    price = PriceChecker(appid)
-    game_name, original_price, discounted_price, discount, thumbnail = price.getPrice()
+    embed = discord.Embed(title= game_name, url=f"https://store.steampowered.com/app/{appid}", color=discord.Color.red())
+    embed.set_image(url = thumbnail)
+    
 
-    embed = discord.Embed(title= game_name, description=f'Price of: {msg}', color=discord.Color.red())
-    embed.set_thumbnail(url = thumbnail)
-    embed.add_field(name ="Price: ", value = original_price)
-    price_message = await ctx.send(embed=embed)
+    if original_price is None:
+        embed.description = "This game is Free or Unreleased"
+
+    elif discount:
+        embed.add_field(name="Original", value=f"~~{original_price}~~")
+        embed.add_field(name="Now", value=f"**{discounted_price}**")
+        embed.add_field(name="Discount", value=f"-{discount}%")
+    else: 
+        embed.add_field(name="Price", value=f"**{original_price}**")
+
+    embed.set_footer(text="Steam • PH pricing")
+    
+    await interaction.followup.send(embed=embed)
+    
+@price.autocomplete("game")
+async def game_autocomplete(interaction: discord.Interaction, current: str):
+    return [app_commands.Choice(name=n[:100], value=n[:100]) for n in search(current)] 
 
 
 bot.run(token, log_handler=handler, log_level=logging.DEBUG)
