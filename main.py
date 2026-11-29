@@ -1,15 +1,17 @@
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 import logging
 from dotenv import load_dotenv
 import os
+import asyncio
 from steam_checker import PriceChecker
-from find_game import FindGame, load_games, search
+from find_game import FindGame, load_games, search, update_games
 
 file_path = "new_file.csv"
 load_dotenv()
 token = os.getenv('DISCORD_TOKEN')
+API_KEY = os.getenv("STEAM_API_KEY")
 
 handler = logging.FileHandler(filename='discord.log', encoding='utf-8', mode='w')
 intents = discord.Intents.default()
@@ -17,9 +19,18 @@ intents = discord.Intents.default()
 
 bot = commands.Bot(command_prefix='!', intents = intents)
 
+@tasks.loop(hours=24)
+async def refresh_games():
+    try: 
+        added = await asyncio.to_thread(update_games, file_path, API_KEY)
+        print(f"Added {added} new games")
+    except Exception as e:
+        print("Game List update Failed", e)
+
 @bot.event
 async def setup_hook():
     load_games(file_path)
+    refresh_games.start()
     await bot.tree.sync()
 
 @bot.event
